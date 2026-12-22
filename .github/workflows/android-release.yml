@@ -1,0 +1,69 @@
+name: Android CI/CD
+
+on:
+  push:
+    branches:
+      - Nightly
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    - name: Set up Android 17 SDK
+      uses: android-actions/setup-android@v4
+      with:
+        packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - name: Test POST receiver
+      run: node --test receiver/receiver.test.mjs
+
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+
+    - name: Test, lint and build unsigned APK
+      run: ./gradlew testDebugUnitTest lintDebug assembleRelease
+
+    - name: Sign APK
+      uses: ilharp/sign-android-release@v2
+      id: sign_app
+      with:
+        releaseDir: app/build/outputs/apk/release
+        signingKey: ${{ secrets.MY_SIGNING_KEY_BASE64 }}
+        keyAlias: ${{ secrets.MY_KEY_ALIAS }}
+        keyStorePassword: ${{ secrets.MY_KEYSTORE_PASSWORD }}
+        keyPassword: ${{ secrets.MY_KEY_PASSWORD }}
+        buildToolsVersion: 36.0.0
+
+    - name: Upload APK as Artifact (for Nightly branch)
+      uses: actions/upload-artifact@v4
+      if: startsWith(github.ref, 'refs/heads/Nightly')
+      with:
+        name: app-snapshot-signed
+        path: ${{ steps.sign_app.outputs.signedFile }}
+
+    - name: Create GitHub Release (for v* tags)
+      uses: softprops/action-gh-release@v2
+      if: startsWith(github.ref, 'refs/tags/v')
+      with:
+        tag_name: ${{ github.ref_name }}
+        name: Release ${{ github.ref_name }}
+        files: ${{ steps.sign_app.outputs.signedFile }}
